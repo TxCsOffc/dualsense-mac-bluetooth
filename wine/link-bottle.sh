@@ -7,6 +7,8 @@
 #   dsmmdev.dll gives the pad's sound devices the pad's container ID, which games use to find them
 # CrossOver bottles need nothing more; for any other prefix set WINE=/path/to/bin/wine.
 # Close the bottle's programs first: Wine reloads the pad's driver when the bottle starts.
+# A bottle set to show the pad as an Xbox pad (winebus Hidraw=0) keeps that; only the sound part goes in.
+# Turn the link off before switching a bottle to that setting.
 set -e
 here=${0:A:h}
 prefix=${1:A}
@@ -43,16 +45,29 @@ pad_keys() {
         done
     done
 }
+# Switches the pad's entries from one driver to another, leaving entries with any other driver alone
+# (winexinput, in bottles that show the pad as an Xbox pad).
 set_driver() {
     pad_keys | while read -r key; do
-        run reg add "$key" /v Service /d "$1" /f >/dev/null
+        run reg query "$key" /v Service 2>/dev/null | tr -d '\r' | grep -q -i "REG_SZ *$1\$" || continue
+        run reg add "$key" /v Service /d "$2" /f >/dev/null
     done
+}
+# Wine passes the pad through raw unless the bottle asks for it as a plain gamepad: then it is an
+# Xbox pad for games (XInput), which dshid.sys would take away.
+raw_hid() {
+    local b='HKLM\System\CurrentControlSet\Services\winebus'
+    run reg query "$b" /v DisableHidraw 2>/dev/null | tr -d '\r' | grep -q -E "REG_DWORD +0x1$" && return 1
+    for id in 054C/0CE6 054C/0DF2 054C; do
+        run reg query "$b\\Devices\\$id" /v Hidraw 2>/dev/null | tr -d '\r' | grep -q -E "REG_DWORD +0x0$" && return 1
+    done
+    return 0
 }
 
 if [ "$mode" = off ]; then
     run reg add "$clsid" /ve /d 'C:\windows\system32\mmdevapi.dll' /f >/dev/null
     run reg add "$clsid" /ve /d 'C:\windows\system32\mmdevapi.dll' /f /reg:32 >/dev/null
-    set_driver winehid
+    set_driver dshid winehid
     run reg delete 'HKLM\System\CurrentControlSet\Services\dshid' /f >/dev/null 2>&1 || true
     rm -f "$win/system32/dsmmdev.dll" "$win/syswow64/dsmmdev.dll" "$win/system32/drivers/dshid.sys" "$win/inf/dshid.inf"
     restart
@@ -70,11 +85,16 @@ case $(file -b "$win/system32/drivers/winebus.sys") in
 esac
 cp $here/build/dsmmdev.dll "$win/system32/dsmmdev.dll"
 [ -d "$win/syswow64" ] && cp $here/build/dsmmdev32.dll "$win/syswow64/dsmmdev.dll"
-cp $here/build/dshid-$arch.sys "$win/system32/drivers/dshid.sys"
-cp $here/dshid.inf "$win/inf/dshid.inf"      # for pads that connect for the first time later
-
 run reg add "$clsid" /ve /d 'C:\windows\system32\dsmmdev.dll' /f >/dev/null
 run reg add "$clsid" /ve /d 'C:\windows\system32\dsmmdev.dll' /f /reg:32 >/dev/null
+if ! raw_hid; then
+    restart
+    echo "This bottle shows the pad as an Xbox pad (winebus Hidraw=0 or DisableHidraw=1), so its HID driver stays."
+    echo "On: only the sound devices are linked to the pad. Undo: $0 $1 off"
+    exit 0
+fi
+cp $here/build/dshid-$arch.sys "$win/system32/drivers/dshid.sys"
+cp $here/dshid.inf "$win/inf/dshid.inf"      # for pads that connect for the first time later
 svc='HKLM\System\CurrentControlSet\Services\dshid'
 run reg add "$svc" /v ImagePath /d 'C:\windows\system32\drivers\dshid.sys' /f >/dev/null
 run reg add "$svc" /v Type /t REG_DWORD /d 1 /f >/dev/null
@@ -82,6 +102,6 @@ run reg add "$svc" /v Start /t REG_DWORD /d 3 /f >/dev/null
 run reg add "$svc" /v ErrorControl /t REG_DWORD /d 1 /f >/dev/null
 run reg add "$svc" /v Group /d WinePlugPlay /f >/dev/null
 run reg add "$svc" /v DisplayName /d dshid /f >/dev/null
-set_driver dshid
+set_driver winehid dshid
 restart
 echo "On ($arch): Windows games in this bottle see the DualSense as on a cable. Undo: $0 $1 off"

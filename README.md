@@ -95,8 +95,10 @@ the bottle uses. A pad that is in fact on a cable is left alone.
 64-byte input reports with gyro and touchpad, both DualSense sound devices "linked to the pad"; then it sets the
 light bar, the right trigger and rumble, and plays a chime on the speaker and pulses on the haptics.
 
-- A bottle with `HKLM\System\CurrentControlSet\Services\winebus\Devices\054C/0CE6 "Hidraw"=0` shows the
-  pad only as an Xbox-style pad; the link changes nothing there.
+- A bottle with `HKLM\System\CurrentControlSet\Services\winebus\Devices\054C/0CE6 "Hidraw"=0` (or
+  `DisableHidraw=1`) shows the pad to games as an Xbox pad, which is what games that only know Xbox pads need.
+  The script keeps that and links only the sound devices there. Turn the link off before switching a bottle to
+  that setting.
 
 ## Before you run the sudo part
 
