@@ -443,6 +443,15 @@ static void haptics_between(uint64_t a, uint64_t b, float gain, int8_t h[128]) {
 }
 
 // Sends sound and haptics while an app plays to the device, and asks for the microphone while one records.
+// The hidden halves the sender reads and writes, opened only while an app uses the pad's device: an open
+// input lights macOS's microphone indicator, so the speaker's tap must not stay open while nothing plays.
+static AudioObjectID out_tap_dev, mic_tap_dev;
+static AudioDeviceIOProcID out_proc, mic_proc;
+
+static void tap_run(AudioObjectID d, AudioDeviceIOProcID p, bool on) {
+    if (on) AudioDeviceStart(d, p); else AudioDeviceStop(d, p);
+}
+
 static void *serve_sender(void *arg) {
     AudioObjectID out_dev = device_for_uid(OUT_UID), mic_dev = device_for_uid(MIC_UID);
     OpusEncoder *enc = encoder();
@@ -463,6 +472,8 @@ static void *serve_sender(void *arg) {
             playing = in_use(out_dev);
             listening = in_use(mic_dev);
             if (playing != routed_spk || listening != routed_mic) {
+                if (playing != routed_spk) tap_run(out_tap_dev, out_proc, playing);
+                if (listening != routed_mic) tap_run(mic_tap_dev, mic_proc, listening);
                 pad_route(playing, listening);
                 if (listening != routed_mic) pad_mic_stream(listening);
                 routed_spk = playing;
@@ -492,13 +503,14 @@ static void *serve_sender(void *arg) {
         build_audio_report(report, enc, out, h);
         failed_in_row = pad_send(report, sizeof report) ? 0 : failed_in_row + 1;
     }
+    if (routed_spk) tap_run(out_tap_dev, out_proc, false);
+    if (routed_mic) tap_run(mic_tap_dev, mic_proc, false);
     if (!failed_in_row) { if (routed_mic) pad_mic_stream(false); pad_route(false, false); }
     pad_gone = true;
     return NULL;
 }
 
 static int serve(void) {
-    AudioObjectID out_tap_dev = 0, mic_tap_dev = 0;
     // Right after an install Core Audio is still restarting: give it a few seconds.
     for (double t = now(); !stopping && (!out_tap_dev || !mic_tap_dev) && now() - t < 10; usleep(250000)) {
         out_tap_dev = device_for_uid(OUT_TAP_UID);
@@ -516,9 +528,8 @@ static int serve(void) {
     make_sinc();
     int e;
     mic.dec = opus_decoder_create(48000, 1, &e);
-    AudioDeviceIOProcID out_proc = NULL, mic_proc = NULL;
-    if (AudioDeviceCreateIOProcID(out_tap_dev, out_tap, NULL, &out_proc) || AudioDeviceStart(out_tap_dev, out_proc) ||
-        AudioDeviceCreateIOProcID(mic_tap_dev, mic_tap, NULL, &mic_proc) || AudioDeviceStart(mic_tap_dev, mic_proc)) {
+    if (AudioDeviceCreateIOProcID(out_tap_dev, out_tap, NULL, &out_proc) ||
+        AudioDeviceCreateIOProcID(mic_tap_dev, mic_tap, NULL, &mic_proc)) {
         fprintf(stderr, "Could not open the DualSense audio devices.\n");
         return 1;
     }
@@ -540,8 +551,8 @@ static int serve(void) {
         pad = NULL;
         if (!stopping) printf("DualSense gone; waiting for it.\n");
     }
-    AudioDeviceStop(out_tap_dev, out_proc);
-    AudioDeviceStop(mic_tap_dev, mic_proc);
+    AudioDeviceDestroyIOProcID(out_tap_dev, out_proc);
+    AudioDeviceDestroyIOProcID(mic_tap_dev, mic_proc);
     return 0;
 }
 
