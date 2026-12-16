@@ -68,28 +68,35 @@ blackhole-16ch`) and `./dualsense-bt record voice.wav 10`.
 
 ## Windows games (Wine, CrossOver)
 
-In a Wine bottle a Windows program sees the pad over Bluetooth as a full DualSense (raw HID: adaptive triggers, light
-bar, rumble, gyro, touchpad), plus "Speakers (DualSense Wireless Controller)" with 4 channels laid out as on Windows
-(front left/right, back left/right) and "Microphone (DualSense Wireless Controller)".
+Many Windows games send haptics and speaker sound only to a pad on a USB cable; over Bluetooth they keep to
+rumble, on a real Windows PC as well. In a Wine bottle this goes further than Windows: `wine/link-bottle.sh`
+makes games see the Bluetooth pad as one on a cable, with everything that comes with it.
 
-Windows games find the pad's own sound device through a container ID shared with the pad's HID device. Wine gives one to
-the HID device but none to sound devices, and cannot be given one through the registry. `wine/dsmmdev.dll` wraps Wine's
-audio device enumerator and adds it, nothing else:
+- `dshid.sys` takes the place of Wine's HID driver for the pad. Games get the pad's USB report descriptor and
+  its USB input reports; the USB output reports they send (light bar, triggers, rumble, speaker and microphone
+  settings) go to the pad as Bluetooth reports, with the checksum the pad requires.
+- `dsmmdev.dll` gives "Speakers (DualSense Wireless Controller)" and "Microphone (DualSense Wireless
+  Controller)" the pad's container ID, which is how games find the pad's own sound devices. The speaker device
+  has 4 channels laid out as on Windows (front left/right: speaker, back left/right: haptics).
+- Haptics and speaker sound the game plays go to that sound device and from there over Bluetooth through
+  `dualsense-bt serve`, as on the Mac.
 
 ```sh
 brew install mingw-w64
-wine/build.sh
+wine/build.sh                    # also fetches llvm-mingw and Wine's headers into wine/third_party
 wine/link-bottle.sh ~/Library/Application\ Support/CrossOver/Bottles/<bottle>        # off: add "off"
 WINE=/path/to/bin/wine wine/link-bottle.sh /path/to/prefix                          # other Wine builds
 ```
 
-`wine/dsprobe.exe`, run in the bottle, prints what a game would see and plays a chime on the speaker and pulses on the
-haptics through the sound device; with the link on, both DualSense sound devices show "linked to the pad".
+Close the bottle's programs first. The driver is built for x86_64 and arm64 Wine, and the script picks the one
+the bottle uses. A pad that is in fact on a cable is left alone.
 
-- A bottle with `HKLM\System\CurrentControlSet\Services\winebus\Devices\054C/0CE6 "Hidraw"=0` shows the pad only as
-  an Xbox-style pad: no triggers or light bar there.
-- On Windows a game may send haptics and speaker sound only to a wired pad. Over Bluetooth such a game keeps to triggers
-  and plain rumble, here as on Windows.
+`wine/dsprobe.exe`, run in the bottle, prints what a game sees: with the link on, "games see it on a USB cable",
+64-byte input reports with gyro and touchpad, both DualSense sound devices "linked to the pad"; then it sets the
+light bar, the right trigger and rumble, and plays a chime on the speaker and pulses on the haptics.
+
+- A bottle with `HKLM\System\CurrentControlSet\Services\winebus\Devices\054C/0CE6 "Hidraw"=0` shows the
+  pad only as an Xbox-style pad; the link changes nothing there.
 
 ## Before you run the sudo part
 
@@ -113,8 +120,7 @@ Tested on **one** Mac: M5 Max, macOS 27.2.1 and 27.3, one regular DualSense. Rep
 - The pad's speaker is mono and small. It sounds like it does on a PS5, not like headphones.
 - Speaker, haptics and microphone checked on the pad with the tests above. The haptic format (3 kHz, 8 bit, stereo)
   comes from DS5Dongle.
-- Windows programs in Wine/CrossOver: see "Windows games" below. Checked with `wine/dsprobe.exe`, not yet with a game
-  that sends haptics itself.
+- Windows games in Wine/CrossOver see the pad as one on a USB cable: see "Windows games" below.
 - After every rebuild macOS asks for the Microphone permission again (the binary is signed ad hoc).
 
 ## Credits

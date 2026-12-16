@@ -42,3 +42,17 @@ FC 26 on PC: haptics and adaptive triggers over USB only, basic rumble over Blue
 
 With `wine/link-bottle.sh` on, the same probe shows both DualSense sound devices with the HID device's container ID
 ({48501D06-...} in the test prefix) and still plays speaker and haptics through them.
+
+## dshid.sys (2026-12-16)
+
+USB and Bluetooth reports of the pad, from its two report descriptors: input 0x01 is 64 bytes on USB and 10 on
+Bluetooth, where the full input is 0x31 (78 bytes, the same 63 bytes after a sequence byte, CRC at the end).
+Output 0x02 (48 bytes) on USB, 0x31 (78) and 0x32-0x39 on Bluetooth. Features 0x05 0x08 0x09 0x0B 0x20 0x22
+0x80-0x83 0xF0-0xF2 0xF4 have the same length on both; 0x0A 0x0C 0x21 0x84 0x85 0xA0 0xE0 are USB only.
+
+Wine's winebus copies an input report into the read buffer without checking its length, so a minidriver that
+gives hidclass the 64-byte USB descriptor has to read the 78-byte Bluetooth report into its own buffer.
+
+With dshid.sys in a Highball 11.23 (arm64) bottle and a CrossOver Preview x86_64 bottle, dsprobe sees input 64,
+output 48, id 0x01 reports at about 680 a second with gyro, the calibration and firmware feature reports, and its
+USB output report reaches the pad. With the link off it sees the Bluetooth reports again.

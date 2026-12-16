@@ -298,8 +298,8 @@ int main(void) {
     probe_audio(have ? &p : NULL);
     out("\n");
     play_on_pad();
-    out("\nSummary: HID %s, transport %s, pad container %s, sound device %s.\n", have ? "found" : "missing",
-        have ? (p.bt ? "Bluetooth" : "USB") : "-", have && p.has_container ? "set" : "missing", pad_render ? "found" : "missing");
+    out("\nSummary: HID %s, games see it on %s, pad container %s, sound device %s.\n", have ? "found" : "missing",
+        have ? (p.bt ? "Bluetooth" : "a USB cable") : "-", have && p.has_container ? "set" : "missing", pad_render ? "found" : "missing");
     if (log_file) fclose(log_file);
     return 0;
 }

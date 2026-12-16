@@ -1,0 +1,24 @@
+; Installs dshid.sys for a DualSense, so Windows games in Wine see a Bluetooth pad as one on a USB cable.
+[Version]
+Signature="$CHICAGO$"
+ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Class=HIDClass
+
+[Manufacturer]
+dualsense-mac-bluetooth=mfg_section
+
+[mfg_section]
+DualSense Wireless Controller=device_section,WINEBUS\VID_054C&PID_0CE6
+DualSense Edge Wireless Controller=device_section,WINEBUS\VID_054C&PID_0DF2
+
+[device_section.Services]
+AddService = dshid,0x2,svc_section
+
+[svc_section]
+Description="DualSense over Bluetooth as on a cable"
+DisplayName="dshid"
+ServiceBinary="%12%\dshid.sys"
+LoadOrderGroup="WinePlugPlay"
+ServiceType=1
+StartType=3
+ErrorControl=1
