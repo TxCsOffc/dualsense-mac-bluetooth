@@ -37,3 +37,8 @@ FC 26 on PC: haptics and adaptive triggers over USB only, basic rumble over Blue
 - The HID device has a container ID (Wine sets one); the sound endpoints have none. Wine's MMDevice property store
   returns registry values only as strings, numbers or blobs, never VT_CLSID, so the link cannot be added through the
   registry alone: it needs a changed mmdevapi.
+
+## dsmmdev.dll (2026-12-16)
+
+With `wine/link-bottle.sh` on, the same probe shows both DualSense sound devices with the HID device's container ID
+({48501D06-...} in the test prefix) and still plays speaker and haptics through them.

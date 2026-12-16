@@ -66,6 +66,31 @@ blackhole-16ch`) and `./dualsense-bt record voice.wav 10`.
 
 **Undo everything:** `./agent.sh off`, `sudo driver/install.sh remove`, `sudo ./link.sh off`
 
+## Windows games (Wine, CrossOver)
+
+In a Wine bottle a Windows program sees the pad over Bluetooth as a full DualSense (raw HID: adaptive triggers, light
+bar, rumble, gyro, touchpad), plus "Speakers (DualSense Wireless Controller)" with 4 channels laid out as on Windows
+(front left/right, back left/right) and "Microphone (DualSense Wireless Controller)".
+
+Windows games find the pad's own sound device through a container ID shared with the pad's HID device. Wine gives one to
+the HID device but none to sound devices, and cannot be given one through the registry. `wine/dsmmdev.dll` wraps Wine's
+audio device enumerator and adds it, nothing else:
+
+```sh
+brew install mingw-w64
+wine/build.sh
+wine/link-bottle.sh ~/Library/Application\ Support/CrossOver/Bottles/<bottle>        # off: add "off"
+WINE=/path/to/bin/wine wine/link-bottle.sh /path/to/prefix                          # other Wine builds
+```
+
+`wine/dsprobe.exe`, run in the bottle, prints what a game would see and plays a chime on the speaker and pulses on the
+haptics through the sound device; with the link on, both DualSense sound devices show "linked to the pad".
+
+- A bottle with `HKLM\System\CurrentControlSet\Services\winebus\Devices\054C/0CE6 "Hidraw"=0` shows the pad only as
+  an Xbox-style pad: no triggers or light bar there.
+- On Windows a game may send haptics and speaker sound only to a wired pad. Over Bluetooth such a game keeps to triggers
+  and plain rumble, here as on Windows.
+
 ## Before you run the sudo part
 
 - It changes one value, the remembered name of the pad, in
@@ -88,9 +113,8 @@ Tested on **one** Mac: M5 Max, macOS 27.2.1 and 27.3, one regular DualSense. Rep
 - The pad's speaker is mono and small. It sounds like it does on a PS5, not like headphones.
 - Speaker, haptics and microphone checked on the pad with the tests above. The haptic format (3 kHz, 8 bit, stereo)
   comes from DS5Dongle.
-- Windows games in Wine/CrossOver see the device as an ordinary sound output. A game that looks for the pad's own sound
-  device (to send haptics) links it to the pad through an ID Wine does not set yet; work in progress. Over Bluetooth
-  such games get the adaptive triggers and plain rumble, as on Windows.
+- Windows programs in Wine/CrossOver: see "Windows games" below. Checked with `wine/dsprobe.exe`, not yet with a game
+  that sends haptics itself.
 - After every rebuild macOS asks for the Microphone permission again (the binary is signed ad hoc).
 
 ## Credits
