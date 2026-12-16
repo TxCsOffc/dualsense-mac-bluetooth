@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>local.dualsense-bt</string>
+    <key>CFBundleName</key><string>dualsense-bt</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>dualsense-bt sends what apps play to the DualSense Wireless Controller device to the pad over Bluetooth. macOS counts listening to that device as recording.</string>
+</dict>
+</plist>

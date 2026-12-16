@@ -1,9 +1,13 @@
-# DualSense speaker and microphone over Bluetooth on a Mac
+# DualSense speaker, haptics and microphone over Bluetooth on a Mac
 
 ![cover](docs/cover.jpg)
 
-macOS pairs with a DualSense over Bluetooth, but only the buttons work: there is no speaker and no microphone. This
-project gets both going without a cable, a dongle or turning off System Integrity Protection.
+macOS pairs with a DualSense over Bluetooth, but only the buttons work: there is no speaker, no haptics and no
+microphone. This project gets all three going without a cable, a dongle or turning off System Integrity Protection.
+
+Over a cable macOS shows the pad as a sound device, "DualSense Wireless Controller": 4 outputs (1-2 speaker, 3-4 the
+two haptic actuators) and a microphone. Over Bluetooth this project adds a copy of that device, so any app can play to
+the speaker, drive the haptics or record the microphone, as it would over the cable.
 
 ![Speaker packets per second before and after](docs/speed.png)
 
@@ -30,26 +34,37 @@ Details and measurements: [docs/how-it-works.md](docs/how-it-works.md).
 You need a DualSense paired over Bluetooth, [Homebrew](https://brew.sh) and the Xcode command line tools.
 
 ```sh
-brew install opus blackhole-16ch    # BlackHole needs a restart of the Mac
+brew install opus
 git clone https://github.com/TxCsOffc/dualsense-mac-bluetooth
 cd dualsense-mac-bluetooth
 make test
+driver/build.sh                     # builds the two sound devices from BlackHole's source (needs Xcode)
+sudo driver/install.sh              # puts them in /Library/Audio/Plug-Ins/HAL; sound drops for a moment
 ```
 
 ## Use
 
 ```sh
-sudo ./link.sh on                        # once; restarts Bluetooth, then press PS
+sudo ./link.sh on                        # once (and again after a macOS update); restarts Bluetooth, then press PS
 ./link.sh status
 
-./dualsense-bt play                      # Mac audio on the pad, Ctrl-C stops
-./dualsense-bt record voice.wav 10       # 10 seconds from the pad's microphone
+./agent.sh on                            # runs `dualsense-bt serve` now and at every login
+driver/build/test-device                 # a chime on the speaker, then haptic pulses left, right, both
+driver/build/test-mic                    # 8 seconds from the pad's microphone, level per half second
 ```
 
-`play` switches the Mac's output to BlackHole and puts it back when it stops. Your terminal app needs the Microphone
-permission, because macOS treats listening to BlackHole as recording.
+Then pick "DualSense Wireless Controller" as an output or input in any app, or in System Settings > Sound.
+`dualsense-bt serve` sends sound and haptics only while an app plays to the device, and turns the microphone on only
+while an app records from it. macOS asks once for the Microphone permission, because listening to the device counts
+as recording. Log: `~/Library/Logs/dualsense-bt.log`.
 
-**Undo everything:** `sudo ./link.sh off`
+Haptics and the microphone have adjustable levels: `DUALSENSE_HAPTICS_GAIN` (default 1) and `DUALSENSE_MIC_GAIN`
+(default 4, the pad's own gain overloads above a quarter of its range).
+
+Older commands, still there: `./dualsense-bt play` (whole Mac audio through BlackHole, needs `brew install
+blackhole-16ch`) and `./dualsense-bt record voice.wav 10`.
+
+**Undo everything:** `./agent.sh off`, `sudo driver/install.sh remove`, `sudo ./link.sh off`
 
 ## Before you run the sudo part
 
@@ -63,20 +78,27 @@ permission, because macOS treats listening to BlackHole as recording.
 
 ## Status
 
-Tested on **one** Mac: M5 Max, macOS 27.2.1, one regular DualSense. Reports from other Macs and macOS versions are welcome.
+Tested on **one** Mac: M5 Max, macOS 27.2.1 and 27.3, one regular DualSense. Reports from other Macs and macOS versions are welcome.
 
 - The link stayed up without sleeping for a 5 minute test under full load. Longer runs: not measured yet.
-- Not known yet: whether the setting survives a reboot or pairing the pad again. `./link.sh status` tells you.
+- The macOS 27.3 update reset the setting; `sudo ./link.sh on` set it again. Expect the same after other updates.
+  Not known yet: whether it survives a plain reboot or pairing the pad again. `./link.sh status` tells you.
 - DualSense Edge: not supported, I don't have one.
 - Sound is delayed by roughly 0.1 s. Fine for music, noticeable in games.
 - The pad's speaker is mono and small. It sounds like it does on a PS5, not like headphones.
-- The microphone only records to a file. It is not a system input yet.
-- Games get the awake link, but a game has to send speaker and haptics data itself. This does not add that to games.
+- Speaker, haptics and microphone checked on the pad with the tests above. The haptic format (3 kHz, 8 bit, stereo)
+  comes from DS5Dongle.
+- Windows games in Wine/CrossOver see the device as an ordinary sound output. A game that looks for the pad's own sound
+  device (to send haptics) links it to the pad through an ID Wine does not set yet; work in progress. Over Bluetooth
+  such games get the adaptive triggers and plain rumble, as on Windows.
+- After every rebuild macOS asks for the Microphone permission again (the binary is signed ad hoc).
 
 ## Credits
 
 - [awalol/DS5Dongle](https://github.com/awalol/DS5Dongle) (MIT): the Bluetooth audio report layout and Opus settings
   come from reading it. If you have a Pi Pico 2 W, that project does all of this in hardware.
-- [Opus](https://opus-codec.org) and [BlackHole](https://github.com/ExistentialAudio/BlackHole).
+- [BlackHole](https://github.com/ExistentialAudio/BlackHole) (GPL-3.0): `driver/build.sh` builds the two sound
+  devices from its source with different names and channels. Its source is fetched by the script, not included here.
+- [Opus](https://opus-codec.org).
 
 MIT license. Not affiliated with Sony or Apple. DualSense is a trademark of Sony Interactive Entertainment.

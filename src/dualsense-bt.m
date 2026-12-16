@@ -79,7 +79,7 @@ static bool pad_open(double wait) {
             if (hid_number(dev, CFSTR(kIOHIDMaxOutputReportSizeKey)) >= AUDIO_REPORT) { pad = (IOHIDDeviceRef)CFRetain(dev); break; }
         }
     }
-    if (!pad) { fprintf(stderr, "No DualSense on Bluetooth. Press PS and try again.\n"); return false; }
+    if (!pad) { if (!stopping) fprintf(stderr, "No DualSense on Bluetooth. Press PS and try again.\n"); return false; }
     IOReturn e = IOHIDDeviceOpen(pad, kIOHIDOptionsTypeNone);
     if (e) { fprintf(stderr, "Could not open the DualSense (0x%x).\n", e); return false; }
     // Reading the calibration report switches the pad to its full Bluetooth reports.
@@ -89,11 +89,12 @@ static bool pad_open(double wait) {
     return true;
 }
 
-// Report 0x39: 64 stereo haptic samples (silent here) and two 10 ms Opus frames.
-static void build_audio_report(uint8_t r[AUDIO_REPORT], OpusEncoder *enc, const float mono[960]) {
+// Report 0x39: 64 stereo haptic samples (3 kHz, 8 bit, L R L R; NULL: silent) and two 10 ms Opus frames.
+static void build_audio_report(uint8_t r[AUDIO_REPORT], OpusEncoder *enc, const float mono[960], const int8_t *haptics) {
     memset(r, 0, AUDIO_REPORT);
     const uint8_t head[] = {0x39, (uint8_t)(sequence++ << 4), 0x91, 6, 0x7e, 48, 48, 48, 48, counter, 0xd2, 64};
     memcpy(r, head, sizeof head);
+    if (haptics) memcpy(r + 12, haptics, 128);
     counter += 2;
     r[140] = 0xd3;
     r[141] = OPUS_BYTES;
@@ -281,7 +282,7 @@ static int play(double wait) {
             for (frac += step; frac >= 1; frac -= 1) at++;
         }
         uint8_t report[AUDIO_REPORT];
-        build_audio_report(report, enc, out);
+        build_audio_report(report, enc, out, NULL);
         bool ok = pad_send(report, sizeof report);
         failed_in_row = ok ? 0 : failed_in_row + 1;
         sent += ok;
@@ -351,6 +352,199 @@ static int record(const char *path, double seconds, double wait) {
     return 0;
 }
 
+// ---------------------------------------------------------------- serve: the DualSense audio devices
+
+// driver/build.sh makes these: what apps see, and the hidden halves this program uses.
+#define OUT_UID @"DualSenseOut_UID"
+#define OUT_TAP_UID @"DualSenseOut_2_UID"
+#define MIC_UID @"DualSenseMic_UID"
+#define MIC_TAP_UID @"DualSenseMic_2_UID"
+
+static float haptic[RING][2];                  // channels 3-4, on the same clock as `ring`
+static float mic_ring[RING];
+static _Atomic uint64_t mic_written, mic_read;
+static _Atomic bool pad_gone;
+
+static AudioObjectID device_for_uid(NSString *uid) {
+    AudioObjectID d = 0;
+    UInt32 n = sizeof d;
+    CFStringRef u = (__bridge CFStringRef)uid;
+    AudioObjectPropertyAddress a = {kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyScopeGlobal, 0};
+    AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, sizeof u, &u, &n, &d);
+    return d;
+}
+
+// Whether any app uses the device now.
+static bool in_use(AudioObjectID d) {
+    UInt32 v = 0, n = sizeof v;
+    AudioObjectPropertyAddress a = {kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeGlobal, 0};
+    return d && !AudioObjectGetPropertyData(d, &a, 0, NULL, &n, &v) && v;
+}
+
+// What apps play to "DualSense Wireless Controller": 1-2 speaker, 3-4 haptics.
+static OSStatus out_tap(AudioObjectID d, const AudioTimeStamp *t, const AudioBufferList *in, const AudioTimeStamp *it,
+                        AudioBufferList *out, const AudioTimeStamp *ot, void *x) {
+    if (!in->mNumberBuffers || in->mBuffers[0].mNumberChannels < 4) return 0;
+    int ch = in->mBuffers[0].mNumberChannels, frames = in->mBuffers[0].mDataByteSize / 4 / ch;
+    const float *s = in->mBuffers[0].mData;
+    uint64_t w = written;
+    for (int i = 0; i < frames; i++, s += ch) {
+        uint64_t k = (w + i) % RING;
+        ring[k] = 0.5f * (s[0] + s[1]);
+        haptic[k][0] = s[2];
+        haptic[k][1] = s[3];
+    }
+    written = w + frames;
+    return 0;
+}
+
+// What apps record from "DualSense Wireless Controller": the pad's microphone, about 30 ms behind.
+static OSStatus mic_tap(AudioObjectID d, const AudioTimeStamp *t, const AudioBufferList *in, const AudioTimeStamp *it,
+                        AudioBufferList *out, const AudioTimeStamp *ot, void *x) {
+    static bool primed;
+    if (!out->mNumberBuffers) return 0;
+    int ch = out->mBuffers[0].mNumberChannels, frames = out->mBuffers[0].mDataByteSize / 4 / ch;
+    float *o = out->mBuffers[0].mData;
+    uint64_t w = mic_written, r = mic_read;
+    if (w - r > 48000 * 0.15) r = w - 48000 * 0.03;  // fell behind: drop the oldest
+    if (!primed && w - r >= 48000 * 0.03) primed = true;
+    if (primed && w - r < (uint64_t)frames) primed = false;
+    for (int i = 0; i < frames; i++) {
+        float v = primed ? mic_ring[r++ % RING] : 0;
+        for (int c = 0; c < ch; c++) o[i * ch + c] = v;
+    }
+    mic_read = r;
+    return 0;
+}
+
+static void on_serve_input(void *x, IOReturn e, void *s, IOHIDReportType t, uint32_t id, uint8_t *p, CFIndex n) {
+    if (id != 0x31 || n < 3 + MIC_BYTES || !(p[1] & 2)) return;
+    int16_t pcm[960];
+    int got = opus_decode(mic.dec, p + 3, MIC_BYTES, pcm, 960, 0);
+    if (got <= 0) return;
+    // The pad's own gain overloads above 0x10, where speech peaks near -25 dB: lift it here.
+    static float gain = -1;
+    if (gain < 0) { const char *g = getenv("DUALSENSE_MIC_GAIN"); gain = g ? fmaxf(0, fminf(16, atof(g))) : 4; }
+    uint64_t w = mic_written;
+    for (int i = 0; i < got; i++) mic_ring[(w + i) % RING] = soft_limit(pcm[i] / 32768.0f * gain);
+    mic_written = w + got;
+}
+
+// 64 haptic frames at 3 kHz from 48 kHz frames [a, b): each the mean of its stretch, as signed 8 bit.
+static void haptics_between(uint64_t a, uint64_t b, float gain, int8_t h[128]) {
+    for (int k = 0; k < 64; k++) {
+        uint64_t from = a + (b - a) * k / 64, to = a + (b - a) * (k + 1) / 64;
+        float l = 0, r = 0;
+        for (uint64_t i = from; i < to; i++) { l += haptic[i % RING][0]; r += haptic[i % RING][1]; }
+        float n = to > from ? to - from : 1;
+        h[2 * k] = (int8_t)fmaxf(-128, fminf(127, l / n * 127 * gain));
+        h[2 * k + 1] = (int8_t)fmaxf(-128, fminf(127, r / n * 127 * gain));
+    }
+}
+
+// Sends sound and haptics while an app plays to the device, and asks for the microphone while one records.
+static void *serve_sender(void *arg) {
+    AudioObjectID out_dev = device_for_uid(OUT_UID), mic_dev = device_for_uid(MIC_UID);
+    OpusEncoder *enc = encoder();
+    const char *g = getenv("DUALSENSE_HAPTICS_GAIN");
+    float gain = g ? fmaxf(0, fminf(4, atof(g))) : 1;
+    const double period = 64 / 3000.0, target = 48000 * 0.06;
+    uint64_t at = written;
+    double frac = 0, smooth = 0, next = now(), looked = 0;
+    bool primed = false, playing = false, listening = false, routed_spk = false, routed_mic = false;
+    long failed_in_row = 0;
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    while (!stopping && failed_in_row < 40) {
+        next += period;
+        double left = next - now();
+        if (left > 0) usleep(left * 1e6); else if (left < -0.1) next = now();
+        if (now() - looked > 0.25) {
+            looked = now();
+            playing = in_use(out_dev);
+            listening = in_use(mic_dev);
+            if (playing != routed_spk || listening != routed_mic) {
+                pad_route(playing, listening);
+                if (listening != routed_mic) pad_mic_stream(listening);
+                routed_spk = playing;
+                routed_mic = listening;
+                printf("%s%s\n", playing ? "playing" : "quiet", listening ? ", microphone on" : "");
+            }
+        }
+        if (!playing) { at = written; frac = 0; primed = false; continue; }
+
+        double fill = (double)(written - at) - frac;
+        if (fill > target + 48000 * 0.15) { at = written - (uint64_t)target; frac = 0; fill = target; }
+        smooth = primed && smooth ? smooth + (fill - smooth) * 0.004 : target;
+        double step = 48000 * period / 960 * (1 + fmax(-0.002, fmin(0.002, (smooth - target) / target * 0.004)));
+        if (!primed && fill >= target + 1024) primed = true;
+        if (primed && fill < 960 * step + TAPS) primed = false;
+        float out[960] = {0};
+        int8_t h[128] = {0};
+        if (primed) {
+            uint64_t from = at;
+            for (int i = 0; i < 960; i++) {
+                out[i] = soft_limit(interpolate(at, frac));
+                for (frac += step; frac >= 1; frac -= 1) at++;
+            }
+            haptics_between(from, at, gain, h);
+        }
+        uint8_t report[AUDIO_REPORT];
+        build_audio_report(report, enc, out, h);
+        failed_in_row = pad_send(report, sizeof report) ? 0 : failed_in_row + 1;
+    }
+    if (!failed_in_row) { if (routed_mic) pad_mic_stream(false); pad_route(false, false); }
+    pad_gone = true;
+    return NULL;
+}
+
+static int serve(void) {
+    AudioObjectID out_tap_dev = 0, mic_tap_dev = 0;
+    // Right after an install Core Audio is still restarting: give it a few seconds.
+    for (double t = now(); !stopping && (!out_tap_dev || !mic_tap_dev) && now() - t < 10; usleep(250000)) {
+        out_tap_dev = device_for_uid(OUT_TAP_UID);
+        mic_tap_dev = device_for_uid(MIC_TAP_UID);
+    }
+    if (!out_tap_dev || !mic_tap_dev) {
+        fprintf(stderr, "The DualSense audio devices are not installed: driver/build.sh, then sudo driver/install.sh\n");
+        return 1;
+    }
+    dispatch_semaphore_t asked = dispatch_semaphore_create(0);
+    __block BOOL allowed = NO;
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL ok) { allowed = ok; dispatch_semaphore_signal(asked); }];
+    dispatch_semaphore_wait(asked, DISPATCH_TIME_FOREVER);
+    if (!allowed) { fprintf(stderr, "Allow this app under System Settings > Privacy & Security > Microphone.\n"); return 1; }
+    make_sinc();
+    int e;
+    mic.dec = opus_decoder_create(48000, 1, &e);
+    AudioDeviceIOProcID out_proc = NULL, mic_proc = NULL;
+    if (AudioDeviceCreateIOProcID(out_tap_dev, out_tap, NULL, &out_proc) || AudioDeviceStart(out_tap_dev, out_proc) ||
+        AudioDeviceCreateIOProcID(mic_tap_dev, mic_tap, NULL, &mic_proc) || AudioDeviceStart(mic_tap_dev, mic_proc)) {
+        fprintf(stderr, "Could not open the DualSense audio devices.\n");
+        return 1;
+    }
+    printf("\"DualSense Wireless Controller\" is ready in every app. Ctrl-C stops.\n");
+    static uint8_t buffer[1024];
+    while (!stopping) {
+        if (!pad_open(1e9)) continue;  // waits quietly until the pad connects
+        printf("DualSense connected.\n");
+        IOHIDDeviceRegisterInputReportCallback(pad, buffer, sizeof buffer, on_serve_input, NULL);
+        IOHIDDeviceScheduleWithRunLoop(pad, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
+        pad_gone = false;
+        pthread_t sender;
+        pthread_create(&sender, NULL, serve_sender, NULL);
+        while (!pad_gone) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+        pthread_join(sender, NULL);
+        IOHIDDeviceUnscheduleFromRunLoop(pad, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
+        IOHIDDeviceClose(pad, kIOHIDOptionsTypeNone);
+        CFRelease(pad);
+        pad = NULL;
+        if (!stopping) printf("DualSense gone; waiting for it.\n");
+    }
+    AudioDeviceStop(out_tap_dev, out_proc);
+    AudioDeviceStop(mic_tap_dev, mic_proc);
+    return 0;
+}
+
 // Checks everything that needs no pad: layout, checksum, resampler and codec.
 static int selftest(void) {
     make_sinc();
@@ -366,7 +560,7 @@ static int selftest(void) {
         for (int i = 0; i < 960; i++) { out[i] = interpolate(at, frac); for (frac += step; frac >= 1; frac -= 1) at++; }
         uint8_t r[AUDIO_REPORT];
         float back[960];
-        build_audio_report(r, enc, out);
+        build_audio_report(r, enc, out, NULL);
         uint32_t c;
         memcpy(&c, r + 543, 4);
         bad += r[0] != 0x39 || r[10] != 0xd2 || r[140] != 0xd3 || r[141] != 200 || c != crc32_report(r, 543);
@@ -393,8 +587,10 @@ int main(int argc, char **argv) {
             if (s < 1 || s > 3600) { fprintf(stderr, "Seconds: 1 to 3600.\n"); return 2; }
             return record(argc > 2 ? argv[2] : "dualsense-mic.wav", s, 30);
         }
+        if (!strcmp(cmd, "serve")) return serve();
         if (!strcmp(cmd, "selftest")) return selftest();
-        fprintf(stderr, "dualsense-bt play                     Mac audio on the DualSense speaker\n"
+        fprintf(stderr, "dualsense-bt serve                    the pad as a sound device: speaker, haptics, microphone\n"
+                        "dualsense-bt play                     Mac audio on the DualSense speaker\n"
                         "dualsense-bt record [file.wav] [sec]  record the DualSense microphone\n"
                         "dualsense-bt selftest                 check without a pad\n");
         return 2;

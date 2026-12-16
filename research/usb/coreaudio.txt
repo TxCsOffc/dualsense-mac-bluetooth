@@ -1,0 +1,24 @@
+DualSense Wireless Controller
+  manufacturer=Sony Interactive Entertainment
+  model UID=DualSense Wireless Controller:054C:0CE6
+  transport=0x75736220 clock domain=1835100526
+  rate=48000
+  UID=<removed: holds the USB location>
+  output: 4 channels, latency 50, safety 50
+    ch1 name=Front Left
+    ch2 name=Front Right
+    ch3 name=Back Left
+    ch4 name=Back Right
+    layout tag 0x0, 4 descriptions: 1 2 5 6
+    stream 0 terminal 0x73706b72 formats: [48000 Hz 4 ch 16 bit flags 0xc] [48000 Hz 4 ch 16 bit flags 0x4c]
+DualSense Wireless Controller
+  manufacturer=Sony Interactive Entertainment
+  model UID=DualSense Wireless Controller:054C:0CE6
+  transport=0x75736220 clock domain=0
+  rate=48000
+  UID=<removed: holds the USB location>
+  input: 2 channels, latency 74, safety 74
+    ch1 name=Front Left
+    ch2 name=Front Right
+    layout tag 0x0, 2 descriptions: 1 2
+    stream 0 terminal 0x686d6963 formats: [48000 Hz 2 ch 16 bit flags 0xc] [48000 Hz 2 ch 16 bit flags 0x4c]

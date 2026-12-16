@@ -1,3 +1,8 @@
-dualsense-bt
 *.wav
 .DS_Store
+driver/build/
+dualsense-bt
+third_party/
+research/usb/audio.txt
+research/usb/usb.txt
+research/usb/ioreg-usb.txt
