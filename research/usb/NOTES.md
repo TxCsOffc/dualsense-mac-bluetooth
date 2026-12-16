@@ -22,3 +22,18 @@ Side finding: in a Wine 11.18 bottle the endpoint names grew by one `Speakers (`
 
 FC 26 on PC: haptics and adaptive triggers over USB only, basic rumble over Bluetooth
 (https://www.ea.com/games/ea-sports-fc/news/pitch-notes-fc26-pc-deep-dive). Speaker: no official statement found.
+
+## dsprobe in a clean Wine 11.23 prefix, pad on Bluetooth (2026-12-16)
+
+`wine/dsprobe.exe` asks for everything a Windows game would:
+
+- Raw HID `HID\VID_054C&PID_0CE6`: input 78, output 547, feature 547; calibration and firmware reports read; full
+  0x31 input reports (~690/s) with sticks, buttons, gyro, battery. Light bar, player LED, rumble and an R2 effect sent.
+- A bottle with `Services\winebus\Devices\054C/0CE6 "Hidraw"=0` shows only Wine's XInput-style copy
+  (`&IG_00`, input 15, no output reports): no triggers or light bar there.
+- Sound: `Speakers (DualSense Wireless Controller)` with 4 channels, mask 0x33 (front L/R, back L/R) like the pad's
+  USB device on Windows, and `Microphone (DualSense Wireless Controller)` with 2. A program playing to it reaches the
+  speaker (1-2) and the haptics (3-4).
+- The HID device has a container ID (Wine sets one); the sound endpoints have none. Wine's MMDevice property store
+  returns registry values only as strings, numbers or blobs, never VT_CLSID, so the link cannot be added through the
+  registry alone: it needs a changed mmdevapi.

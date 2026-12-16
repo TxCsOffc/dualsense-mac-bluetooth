@@ -23,6 +23,8 @@ on)
 </plist>
 PLIST
     launchctl bootout gui/$(id -u)/$label 2>/dev/null
+    # bootout returns before the old copy is gone; bootstrapping too early fails with error 5.
+    for i in {1..50}; do launchctl print gui/$(id -u)/$label >/dev/null 2>&1 || break; sleep 0.1; done
     launchctl bootstrap gui/$(id -u) $plist && echo "On: starts at login. The first time, allow the microphone when macOS asks."
     ;;
 off)

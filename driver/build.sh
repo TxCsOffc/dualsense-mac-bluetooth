@@ -14,6 +14,10 @@ sed -i '' 's|^#define \( *\)kDevice_ModelUID\( *\)kDriver_Name "_ModelUID"|#ifnd
 #define\1kDevice_ModelUID\2kDriver_Name "_ModelUID"\
 #endif|' $src/BlackHole/BlackHole.c
 grep -q '^#ifndef kDevice_ModelUID' $src/BlackHole/BlackHole.c
+# Channel labels as the pad's USB device has them: 1-2 front left/right, 3-4 surround left/right (where Windows
+# programs put the haptics). Upstream labels channel n as Left + n, which makes 3-4 centre and LFE.
+sed -i '' 's|mChannelLabel = kAudioChannelLabel_Left + theItemIndex;|mChannelLabel = (kNumber_Of_Channels == 4 \&\& theItemIndex >= 2) ? kAudioChannelLabel_LeftSurround + theItemIndex - 2 : kAudioChannelLabel_Left + theItemIndex;|' $src/BlackHole/BlackHole.c
+grep -q 'kAudioChannelLabel_LeftSurround + theItemIndex - 2' $src/BlackHole/BlackHole.c
 
 build() { # name bundle-id channels has-out has-in
     local name=$1 id=$2 ch=$3 out=$4 in=$5
