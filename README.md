@@ -115,8 +115,10 @@ light bar, the right trigger and rumble, and plays a chime on the speaker and pu
 Tested on **one** Mac: M5 Max, macOS 27.2.1 and 27.3, one regular DualSense. Reports from other Macs and macOS versions are welcome.
 
 - The link stayed up without sleeping for a 5 minute test under full load. Longer runs: not measured yet.
-- The macOS 27.3 update reset the setting; `sudo ./link.sh on` set it again. Expect the same after other updates.
-  Not known yet: whether it survives a plain reboot or pairing the pad again. `./link.sh status` tells you.
+- The setting doesn't survive a restart: the macOS 27.3 update reset it, and so did a plain restart on 27.3. Run
+  `sudo ./link.sh on` again after each one. With the link asleep, input slows down too: in a game, aiming on L2 lagged
+  badly. Not known yet: whether pairing the pad again resets it.
+  `./link.sh status` tells you.
 - DualSense Edge: not supported, I don't have one.
 - Sound is delayed by roughly 0.1 s. Fine for music, noticeable in games.
 - The pad's speaker is mono and small. It sounds like it does on a PS5, not like headphones.
